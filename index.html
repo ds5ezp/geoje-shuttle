@@ -3483,6 +3483,63 @@
       polylines.push(casing, line);
     }
 
+    // 노선경로 탭(코스, 순번, 위도, 경도): 기사 앱과 같은 도로 선을 씀. 한 번만 읽어서 재사용
+    let roadRowsPromise = null;
+    function loadRoadRows() {
+      if (!roadRowsPromise) {
+        roadRowsPromise = new Promise(resolve => {
+          const name = 'roadRows_' + Math.random().toString(36).slice(2);
+          const s = document.createElement('script');
+          const done = json => { clearTimeout(timer); delete window[name]; s.remove(); resolve(json); };
+          const timer = setTimeout(() => done(null), 10000);
+          window[name] = json => done(json);
+          s.onerror = () => done(null);
+          s.src = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?sheet=${encodeURIComponent("노선경로")}&tqx=responseHandler:${name}&_t=${Date.now()}`;
+          document.body.appendChild(s);
+        }).then(json => parseRoadRows(json));
+      }
+      return roadRowsPromise;
+    }
+
+    function parseRoadRows(json) {
+      const rows = json?.table?.rows || [];
+      const byCourse = {};
+      rows.forEach(r => {
+        const c = r?.c || [];
+        const course = String(c[0]?.v ?? '').trim();
+        const seq = Number(c[1]?.v) || 0;
+        const lat = Number(c[2]?.v), lng = Number(c[3]?.v);
+        if (!course || !(lat > 0 && lng > 0)) return;
+        (byCourse[course] = byCourse[course] || []).push({ seq: seq, lat: lat, lng: lng });
+      });
+      const out = {};
+      Object.keys(byCourse).forEach(k => {
+        const pts = byCourse[k].sort((a, b) => a.seq - b.seq);
+        if (pts.length > 1) out[k] = pts;
+      });
+      return out;
+    }
+
+    // 도로 선 위에서 정류장 사이 거리: 각 정류장을 선 위 가장 가까운 점에 놓고, 순서대로 거리를 더함
+    function legsAlongPath(pathPts, stops) {
+      const dist = (a, b) => calcHaversineMeters(a.getLat(), a.getLng(), b.getLat(), b.getLng());
+      const cum = [0];
+      for (let i = 1; i < pathPts.length; i++) cum.push(cum[i - 1] + dist(pathPts[i - 1], pathPts[i]));
+      let from = 0;
+      const pos = stops.map(s => {
+        let best = from, bestD = Infinity;
+        for (let j = from; j < pathPts.length; j++) {
+          const d = dist(pathPts[j], s.coords);
+          if (d < bestD) { bestD = d; best = j; }
+        }
+        from = best;
+        return cum[best];
+      });
+      const legs = [];
+      for (let i = 1; i < pos.length; i++) legs.push(Math.max(0, pos[i] - pos[i - 1]));
+      return { legs: legs, total: cum[cum.length - 1] };
+    }
+
     async function drawSingleRoadLine(courseKey, stops, color) {
       const cleanKey = courseKey.trim();
       if (routeCache[cleanKey]) {
@@ -3490,6 +3547,18 @@
         drawRouteLine(cached.path, color);
         drawDirectionArrowsOnPath(cached.path, color);
         return { totalDistance: cached.totalDistance, legs: cached.legs };
+      }
+
+      // 노선경로 탭에 이 코스의 도로 선이 있으면 그것을 씀
+      const roadRows = await loadRoadRows();
+      const roadPts = roadRows && roadRows[cleanKey];
+      if (roadPts) {
+        const path = roadPts.map(p => new kakao.maps.LatLng(p.lat, p.lng));
+        const along = legsAlongPath(path, stops);
+        drawRouteLine(path, color);
+        drawDirectionArrowsOnPath(path, color);
+        routeCache[cleanKey] = { path: path, totalDistance: along.total, legs: along.legs };
+        return { totalDistance: along.total, legs: along.legs };
       }
 
       try {
