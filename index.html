@@ -174,7 +174,11 @@
               if (isArrival) {
                 const dwell = Number(item.dwellSeconds);
                 span.style.cssText = 'background:#0f766e; color:#ffffff; font-weight:800;';
-                span.innerText = `● ${roundKey} ${eventTime} 정차${Number.isFinite(dwell) && dwell > 0 ? ` · ${dwell}초` : ''}`;
+                // 첫 정류장은 출발, 마지막 정류장은 도착으로 표시 (나머지는 정차)
+                const sNo = parseInt(item.stopIndex, 10);
+                const total = document.querySelectorAll('.stop-item-box').length;
+                const label = sNo === 1 ? '출발' : (total && sNo === total ? '도착' : '정차');
+                span.innerText = `● ${roundKey} ${eventTime} ${label}${Number.isFinite(dwell) && dwell > 0 ? ` · ${dwell}초` : ''}`;
               } else if (isPass) {
                 span.style.cssText = 'background:#10b981; color:#ffffff; font-weight:800;';
                 span.innerText = `✔ ${roundKey} ${eventTime} 통과`;
